@@ -3,6 +3,52 @@
 The questions this project asks, how each is answered, and what would count as
 a *no*.
 
+---
+
+## Status board — what is known right now
+
+**Last updated: 2026-07-31** · *Update this table in the same edit that
+records any result. If the board disagrees with the register below, the board
+is stale and is the bug.*
+
+| ID | Question | Status | Current answer |
+|---|---|---|---|
+| **E1** | Does the sim produce the IMU noise density declared? | not started | — |
+| **E2** | What is the per-axis GPS error? | **preliminary** | σ_N = 2.27 m, σ_E = 1.83 m at N=100. Confirms the mechanism; too few samples to set `R` from. |
+| **E3** | Is the derived wheel-odometry covariance correct? | not started | — |
+| **E4** | Does the IMU lever arm produce a measurable signal? | not started | — |
+| **E5** | Does fusion help under wheel slip? | **blocked (P1)** | Patch cannot induce slip as configured. Needs a decision. |
+| **E6** | What happens during/after GPS dropout? | **needs decision (P2)** | Predicted null result — corridor too short to degrade anything. |
+| **E7** | How long until heading converges from bad init? | not started | Needs M4. Highest value per P3. |
+| **E8** | Does fusion reduce ATE/RPE? *(headline)* | not started | Needs M4 + a scripted trajectory driver. |
+| **E9** | Does the filter track an injected IMU bias ramp? | not started | Needs M4. |
+
+### Settled — established, not expected to change
+
+These came from building rather than from designed experiments, so their
+detail lives in `ENGINEERING_LOG.md`. Listed here so this file is a single
+place to see everything currently known.
+
+| Finding | Confidence | Detail |
+|---|---|---|
+| `sdformat_urdf` lumps fixed-joint chains; sensors on lumped links attach to the wrong body | settled — fixed and verified | log, M3 FINDING |
+| gz-sim 8.11.0 applies NavSat horizontal noise in **degrees**, not metres | settled — confirmed by calibration run (1:1 ratio) | log, M3 FINDING |
+| xacro's scientific notation (`1.9e-05`) is parsed as `0` by this SDF parser | settled — decimal literal required | log, M3 FINDING |
+| GPS horizontal error is **anisotropic**; no single degrees-value is exact on both axes | mechanism settled; magnitude preliminary → **E2** | log, M3 corrections |
+| Caster had no friction override and was dragging | settled — `mu=0` added, verified via `gz sdf -p` | log, M3 corrections |
+| Slip threshold on the patch (0.785 m/s²) is below the drive's accel limit (0.8) | arithmetic settled; **decision pending** | P1 below |
+| 6 m GPS denial produces less error than the GPS it replaces | arithmetic settled; **decision pending** | P2 below |
+| Heading is gyro-**bias**-limited, not noise-limited (~700× at 100 s) | arithmetic settled | P3 below |
+
+### Open decisions that block work
+
+1. **P1** — how to make the patch actually induce slip. Blocks E5.
+2. **P2** — extend the GPS corridor, move the patch into it, or report the
+   null result deliberately. Shapes E6.
+3. **Scripted trajectory driver** does not exist. Blocks E5, E6, E8, E9.
+
+---
+
 ## Why this file exists separately from the log
 
 There are two kinds of finding in this repo and they need different handling:

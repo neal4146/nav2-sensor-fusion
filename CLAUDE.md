@@ -2,6 +2,37 @@
 
 ROS2 sensor fusion + Nav2 portfolio piece.
 
+## Session protocol — do this first, every time
+
+This file is the only document loaded automatically. Everything else is just a
+file on disk and will not be seen unless it is opened. So:
+
+**At the start of any work session, before writing code or answering a design
+question, read:**
+
+1. `docs/EXPERIMENTS.md` — the **status board at the top** tells you what is
+   already known, what is predicted-but-unmeasured, and what is blocked.
+   Skipping this risks re-deriving an answer that exists, or contradicting a
+   prediction that was already recorded.
+2. `docs/ENGINEERING_LOG.md` — the **last two entries**, for what changed most
+   recently and what was left open. Read further back only if the task touches
+   an earlier milestone.
+
+**At the end of any work session, before saying you're done:**
+
+1. Append an entry to `docs/ENGINEERING_LOG.md`. A milestone is not complete
+   until its entry exists.
+2. If a question from `docs/EXPERIMENTS.md` was answered, fill in that
+   experiment's **Result** row *and* update the status board at the top of the
+   file. Do not leave the answer only in the log.
+3. If a new question came up that is worth asking on purpose, add it to the
+   register **with its prediction**, before it gets run.
+4. If a decision or finding became final, update `README.md`.
+
+**When Neal asks a question that one of these files already answers, answer
+from the file and say which one** — rather than re-reasoning it from scratch
+and possibly landing somewhere different.
+
 ## Goal
 
 Fuse IMU + wheel odometry + simulated GPS via `robot_localization` (EKF, 3D
