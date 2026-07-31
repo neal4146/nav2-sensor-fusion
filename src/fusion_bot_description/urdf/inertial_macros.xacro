@@ -1,0 +1,57 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!--
+    Uniform-density rigid-body inertia tensors for the three primitives used
+    in this robot (box, cylinder, sphere). These are the standard
+    closed-form solid-primitive formulas - an honest geometric
+    approximation (constant density over the primitive's volume), not a
+    CAD mass-distribution integral over the real, non-uniform part
+    (motor + tire + hub, battery + electronics + frame, etc).
+
+    Each macro takes an `*origin` block so the caller supplies both the
+    inertial frame's position AND any axis-remap rotation in one place.
+    This matters for cylinder_inertia in particular: the formulas below are
+    derived with the cylinder's revolution axis along its own local Z. Our
+    wheels roll about the robot's lateral Y axis, so the wheel macro passes
+    origin rpy="${pi/2} 0 0" - URDF's parser (KDL) reads <inertia .../> as
+    expressed in the frame defined by <origin>, then rotates it into the
+    link frame. So we never re-derive the tensor by hand for the rotated
+    frame; we just hand the parser the same rpy used for the visual/collision
+    geometry and let it do the rotation.
+  -->
+
+  <xacro:macro name="box_inertia" params="mass x y z *origin">
+    <inertial>
+      <xacro:insert_block name="origin"/>
+      <mass value="${mass}"/>
+      <inertia
+        ixx="${mass/12.0 * (y*y + z*z)}" ixy="0" ixz="0"
+        iyy="${mass/12.0 * (x*x + z*z)}" iyz="0"
+        izz="${mass/12.0 * (x*x + y*y)}"/>
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="cylinder_inertia" params="mass radius length *origin">
+    <inertial>
+      <xacro:insert_block name="origin"/>
+      <mass value="${mass}"/>
+      <inertia
+        ixx="${mass/12.0 * (3*radius*radius + length*length)}" ixy="0" ixz="0"
+        iyy="${mass/12.0 * (3*radius*radius + length*length)}" iyz="0"
+        izz="${mass/2.0 * radius*radius}"/>
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="sphere_inertia" params="mass radius *origin">
+    <inertial>
+      <xacro:insert_block name="origin"/>
+      <mass value="${mass}"/>
+      <inertia
+        ixx="${2.0/5.0 * mass * radius*radius}" ixy="0" ixz="0"
+        iyy="${2.0/5.0 * mass * radius*radius}" iyz="0"
+        izz="${2.0/5.0 * mass * radius*radius}"/>
+    </inertial>
+  </xacro:macro>
+
+</robot>

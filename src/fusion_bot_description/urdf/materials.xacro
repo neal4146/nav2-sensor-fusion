@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <material name="chassis_grey">
+    <color rgba="0.35 0.35 0.38 1.0"/>
+  </material>
+
+  <material name="wheel_black">
+    <color rgba="0.08 0.08 0.08 1.0"/>
+  </material>
+
+  <material name="caster_dark_grey">
+    <color rgba="0.2 0.2 0.2 1.0"/>
+  </material>
+
+  <!-- Deliberately loud: the IMU's offset from the rotation centre is the
+       whole point of this milestone, so it needs to jump out visually in
+       rviz rather than blend into the chassis. -->
+  <material name="imu_accent">
+    <color rgba="1.0 0.45 0.0 1.0"/>
+  </material>
+
+  <!-- Distinct from imu_accent on purpose - both sensors are deliberately
+       off-centre, so they need different colors to tell apart in rviz. -->
+  <material name="gps_accent">
+    <color rgba="0.1 0.55 1.0 1.0"/>
+  </material>
+
+</robot>

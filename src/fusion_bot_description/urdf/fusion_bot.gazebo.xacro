@@ -1,0 +1,468 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- ================= Fixed-joint reduction =================
+       sdformat_urdf's default URDF->SDF conversion LUMPS any chain of
+       links connected only by `fixed` joints into a single rigid body
+       (a physics-engine optimization, not an SDF requirement). Left alone,
+       caster_link/imu_link/gps_link would get silently merged into the
+       chassis body - and every sensor mounted on a merged-away link
+       (imu_link, gps_link) ends up attached to the WRONG body, with its
+       lever-arm-offset pose miscomputed once that combined body actually
+       moves under DiffDrive. That is a real, confirmed failure mode here,
+       not a theoretical one: it produced a navsat fix that jumped by tens
+       of degrees of latitude/longitude between consecutive samples while
+       the robot drove in a straight line.
+
+       preserveFixedJoint keeps a joint's child link as its own SDF body
+       through the conversion - the same fix used in Nav2's own reference
+       IMU macro (nav2_minimal_tb4_description). base_joint (base_footprint
+       -> base_link) is deliberately NOT in this list: base_footprint has
+       no <inertial> by design (REP-105's purely virtual ground-projection
+       frame, see fusion_bot.urdf.xacro), and SDF requires a dynamic link
+       to have real mass - forcing base_footprint to stay separate here
+       makes conversion fail outright ("link has no inertial block"; see
+       http://sdformat.org/tutorials?tut=sdformat_urdf_extensions). Letting
+       it lump into base_link is exactly what lumping is for: base_footprint
+       has no sensors and no independent physical identity to preserve. -->
+  <gazebo reference="caster_joint">
+    <preserveFixedJoint>true</preserveFixedJoint>
+  </gazebo>
+  <gazebo reference="imu_joint">
+    <preserveFixedJoint>true</preserveFixedJoint>
+  </gazebo>
+  <gazebo reference="gps_joint">
+    <preserveFixedJoint>true</preserveFixedJoint>
+  </gazebo>
+
+  <!-- ================= Sensor noise: IMU =================
+       Sourced from a real chip's datasheet (Bosch BMI088, a common
+       automotive/robotics-grade MEMS IMU), not tuned-to-look-nice numbers.
+       M3.5 records a static run and computes the Allan deviation to check
+       whether the simulated output actually matches what's declared here -
+       that comparison is only meaningful if this starting point is a real,
+       traceable spec rather than a guess.
+
+       Gazebo's IMU sensor noise model draws a fresh Gaussian sample per
+       OUTPUT (per update_rate tick), not a continuous-time process, so a
+       manufacturer's noise DENSITY (units .../sqrt(Hz)) has to be converted
+       to a discrete per-sample stddev at the sensor's actual update rate:
+         sigma_sample = noise_density * sqrt(update_rate)
+       This is the same conversion used by PX4/ArduPilot's Gazebo IMU
+       plugins for exactly this reason. -->
+  <xacro:property name="imu_update_rate" value="200"/>
+
+  <!-- BMI088 gyro noise density: 0.014 deg/s/sqrt(Hz) -> rad/s/sqrt(Hz),
+       then to a 200Hz discrete stddev. -->
+  <xacro:property name="imu_gyro_noise_density" value="${0.014 * pi/180.0}"/>
+  <xacro:property name="imu_gyro_stddev" value="${imu_gyro_noise_density * sqrt(imu_update_rate)}"/>
+  <!-- BMI088 typical zero-rate output (turn-on bias): ~1 deg/s, treated as
+       a one-sigma run-to-run turn-on offset (a simplification - the real
+       spec is a bound, not explicitly a sigma). -->
+  <xacro:property name="imu_gyro_bias_stddev" value="${1.0 * pi/180.0}"/>
+
+  <!-- BMI088 accelerometer noise density: 150 ug/sqrt(Hz) -> m/s^2/sqrt(Hz). -->
+  <xacro:property name="imu_accel_noise_density" value="${150e-6 * 9.80665}"/>
+  <xacro:property name="imu_accel_stddev" value="${imu_accel_noise_density * sqrt(imu_update_rate)}"/>
+  <!-- BMI088 typical zero-g offset (turn-on bias): ~20 mg. -->
+  <xacro:property name="imu_accel_bias_stddev" value="${20e-3 * 9.80665}"/>
+
+  <!-- Dynamic (in-run) bias drift is deliberately left at 0 here rather
+       than guessed - dynamic_bias_stddev / dynamic_bias_correlation_time
+       model a first-order Gauss-Markov process, and picking a correlation
+       time without real data would be exactly the kind of hand-tuned
+       number this project's thesis argues against. M3.5's Allan deviation
+       run is what will supply a real rate random walk figure to fill this
+       in for M4. -->
+
+  <!-- ================= Sensor noise: GPS/NavSat =================
+       Sourced from a real receiver class (u-blox NEO-M8N, standalone/no
+       RTK - the common low-cost robotics GPS module).
+
+       Horizontal: datasheet gives 2.5m CEP (50% of fixes fall within a
+       2.5m-radius circle). Converting CEP50 to a per-axis 1-sigma for an
+       isotropic circular Gaussian uses the standard Rayleigh-distribution
+       relation CEP50 = sigma * sqrt(2*ln(2)) = 1.1774 * sigma. This is the
+       physically-correct noise figure - used directly for the EKF's R
+       matrix in M4 - but it is NOT what gets fed into the SDF below; see
+       the workaround note just above the sensor block. -->
+  <xacro:property name="gps_update_rate" value="10"/>
+  <xacro:property name="gps_horizontal_cep50" value="2.5"/>
+  <xacro:property name="gps_horizontal_stddev" value="${gps_horizontal_cep50 / 1.1774}"/>
+
+  <!-- Vertical: standalone GPS has no datasheet vertical spec here, but
+       vertical error is characteristically ~1.5-2x horizontal because
+       every visible satellite is above the horizon - the sky-hemisphere
+       geometry gives poor vertical dilution of precision (VDOP) compared
+       to horizontal (HDOP). Using 2x is a physically-argued estimate, not
+       a separate measured figure - this asymmetry (and the fact that
+       within the horizontal plane itself, true error is NOT isotropic
+       either - it depends on the visible satellite geometry at the time,
+       which gz-sim's simple per-axis noise model can't capture) is exactly
+       the non-isotropic-covariance discussion CLAUDE.md calls for; it
+       belongs in the M7 writeup, this is just where the numbers come from. -->
+  <xacro:property name="gps_vertical_stddev" value="${gps_horizontal_stddev * 2.0}"/>
+
+  <!-- Velocity accuracy: 0.05 m/s is a commonly quoted NEO-M8N-class figure
+       for horizontal velocity; vertical gets the same 2x DOP argument. -->
+  <xacro:property name="gps_vel_horizontal_stddev" value="0.05"/>
+  <xacro:property name="gps_vel_vertical_stddev" value="${gps_vel_horizontal_stddev * 2.0}"/>
+
+  <!-- ================= gz-sim 8.11.0 navsat noise bug =================
+       Empirically confirmed with two isolated experiments, not assumed:
+
+       (1) Unit conversion: with ground_truth/odometry bit-for-bit
+       identical across repeated samples of a stationary robot (so the
+       physics/pose is not in question), the simulated fix jumped by tens
+       of DEGREES of latitude/longitude between consecutive samples at the
+       intended ~2.1m stddev. Zeroing the noise entirely made the fix
+       perfectly stable AND exactly correct (lat/lon matched
+       fusion_world.sdf's declared spherical_coordinates origin to machine
+       precision, offset correctly by the antenna's own lever arm). A
+       calibration run at stddev=0.001 produced an empirical output stdev
+       of ~0.00109 deg - a ~1:1 degrees-in/degrees-out ratio. Conclusion:
+       this build applies <position_sensing><horizontal><stddev> as a raw
+       DEGREES value, skipping the local meters-per-degree ENU->geodetic
+       conversion the sdformat schema's own docs say it should be in
+       ("noise parameters ... in units of meters").
+
+       (2) Number formatting: the degrees-equivalent of our real ~2.1m
+       target (~2e-5 deg) still produced NO measurable noise when written
+       via xacro's ${...} substitution - because xacro renders small
+       magnitudes in scientific notation ("1.9074e-05"), and this build's
+       SDF parser silently reads that as 0 rather than as a valid double.
+       Writing the identical numeric value as a plain decimal literal
+       ("0.0000190740", not run through ${...}) fixed that - stddev is
+       hardcoded below rather than computed, specifically to keep xacro
+       from reformatting it into a string this parser can't read.
+
+       ANISOTROPY (found in static review before M3.5, worth stating
+       plainly rather than fudging around): this single scalar gets
+       applied identically to BOTH the latitude and longitude degree
+       offsets, but a degree of latitude is always ~111320m while a degree
+       of longitude is ~111320*cos(latitude)m - smaller everywhere except
+       the equator, because meridians converge toward the poles. One
+       degrees-stddev cannot be exact on both axes at once; picking a
+       compensation constant that fudges something in between would just
+       hide that rather than fix it. This literal is deliberately
+       calibrated on the LATITUDE (north) axis - degrees_stddev =
+       meters_stddev / 111320, no reference-latitude dependency, exact
+       everywhere - so sigma_north comes out at the intended ~2.12m while
+       sigma_east comes out smaller, scaled by cos(latitude) (~1.65m at
+       this world's ~39 deg reference latitude). That asymmetry is a
+       property of gz-sim's noise model, not a bug to paper over: M3.5
+       measures the REAL empirical per-axis stdev from logged fix data
+       (not this theoretical prediction) and documents it, and M4's EKF R
+       matrix is built from that anisotropic measurement directly rather
+       than assuming the isotropic gps_horizontal_stddev above.
+
+       Vertical noise needs neither workaround - altitude is already in
+       meters on both sides, so there's no degrees conversion to skip, and
+       ~4.25m is nowhere near xacro's scientific-notation threshold. That
+       tracks with what was observed: the derived ${gps_vertical_stddev}
+       produced a realistic ~5m empirical spread with no changes needed. -->
+
+  <!-- ================= Sensor: IMU =================
+       Attached at imu_link, which already carries the deliberate lever-arm
+       offset from base_link (see fusion_bot.urdf.xacro). Gazebo reports
+       IMU readings in the sensor's own frame, so the lever-arm's
+       centripetal/tangential contribution shows up naturally in the
+       simulated data - nothing further to configure here to "turn on" that
+       effect, it falls out of the offset link placement alone. -->
+  <gazebo reference="imu_link">
+    <sensor name="imu_sensor" type="imu">
+      <always_on>true</always_on>
+      <update_rate>${imu_update_rate}</update_rate>
+      <topic>imu</topic>
+      <gz_frame_id>imu_link</gz_frame_id>
+      <imu>
+        <angular_velocity>
+          <x>
+            <noise type="gaussian">
+              <mean>0.0</mean>
+              <stddev>${imu_gyro_stddev}</stddev>
+              <bias_mean>0.0</bias_mean>
+              <bias_stddev>${imu_gyro_bias_stddev}</bias_stddev>
+            </noise>
+          </x>
+          <y>
+            <noise type="gaussian">
+              <mean>0.0</mean>
+              <stddev>${imu_gyro_stddev}</stddev>
+              <bias_mean>0.0</bias_mean>
+              <bias_stddev>${imu_gyro_bias_stddev}</bias_stddev>
+            </noise>
+          </y>
+          <z>
+            <noise type="gaussian">
+              <mean>0.0</mean>
+              <stddev>${imu_gyro_stddev}</stddev>
+              <bias_mean>0.0</bias_mean>
+              <bias_stddev>${imu_gyro_bias_stddev}</bias_stddev>
+            </noise>
+          </z>
+        </angular_velocity>
+        <linear_acceleration>
+          <x>
+            <noise type="gaussian">
+              <mean>0.0</mean>
+              <stddev>${imu_accel_stddev}</stddev>
+              <bias_mean>0.0</bias_mean>
+              <bias_stddev>${imu_accel_bias_stddev}</bias_stddev>
+            </noise>
+          </x>
+          <y>
+            <noise type="gaussian">
+              <mean>0.0</mean>
+              <stddev>${imu_accel_stddev}</stddev>
+              <bias_mean>0.0</bias_mean>
+              <bias_stddev>${imu_accel_bias_stddev}</bias_stddev>
+            </noise>
+          </y>
+          <z>
+            <noise type="gaussian">
+              <mean>0.0</mean>
+              <stddev>${imu_accel_stddev}</stddev>
+              <bias_mean>0.0</bias_mean>
+              <bias_stddev>${imu_accel_bias_stddev}</bias_stddev>
+            </noise>
+          </z>
+        </linear_acceleration>
+      </imu>
+    </sensor>
+  </gazebo>
+
+  <!-- ================= Sensor: GPS/NavSat =================
+       Attached at gps_link, carrying its own deliberate offset (see
+       fusion_bot.urdf.xacro) - the antenna's simulated fix corresponds to
+       that link's true position, which is what makes the heading-dependent
+       lever-arm error described there a real effect once navsat_transform
+       is in the loop (M4), not just a comment. -->
+  <gazebo reference="gps_link">
+    <sensor name="navsat_sensor" type="navsat">
+      <always_on>true</always_on>
+      <update_rate>${gps_update_rate}</update_rate>
+      <!-- "_raw" because this is the sensor's direct output, upstream of
+           the GPS-denial node below that fakes the covered-corridor
+           dropout. Consumers (M4's navsat_transform_node) subscribe to
+           gps/fix, not this topic. -->
+      <topic>gps/fix_raw</topic>
+      <gz_frame_id>gps_link</gz_frame_id>
+      <navsat>
+        <position_sensing>
+          <horizontal>
+            <!-- 0.0000190740 is NOT gps_horizontal_stddev (2.1233m) - it's
+                 that value divided by 111320 (exact m/deg of latitude),
+                 hardcoded as a plain decimal rather than computed via
+                 ${...}. See the gz-sim 8.11.0 navsat noise bug note above:
+                 this makes sigma_north ~2.12m exactly but sigma_east comes
+                 out smaller (~1.65m here) since gz applies this same
+                 degrees value to longitude too, where a degree is fewer
+                 meters. That anisotropy is real and expected, not a sign
+                 this constant is wrong - see the note above for why it
+                 isn't "fixable" with a different constant, only
+                 measurable (M3.5) and accounted for (M4). Using
+                 gps_horizontal_stddev directly here reproduces the
+                 confirmed multi-degree jump. -->
+            <noise type="gaussian">
+              <mean>0.0</mean>
+              <stddev>0.0000190740</stddev>
+            </noise>
+          </horizontal>
+          <vertical>
+            <noise type="gaussian">
+              <mean>0.0</mean>
+              <stddev>${gps_vertical_stddev}</stddev>
+            </noise>
+          </vertical>
+        </position_sensing>
+        <velocity_sensing>
+          <horizontal>
+            <noise type="gaussian">
+              <mean>0.0</mean>
+              <stddev>${gps_vel_horizontal_stddev}</stddev>
+            </noise>
+          </horizontal>
+          <vertical>
+            <noise type="gaussian">
+              <mean>0.0</mean>
+              <stddev>${gps_vel_vertical_stddev}</stddev>
+            </noise>
+          </vertical>
+        </velocity_sensing>
+      </navsat>
+    </sensor>
+  </gazebo>
+
+  <!-- ================= Model-level plugins ================= -->
+
+  <gazebo>
+    <!-- Differential drive: converts cmd_vel into wheel spin via a
+         kinematic controller (not motor torque - that's a simplification
+         shared with basically every ground-robot sim, since modeling real
+         motor electrical dynamics buys nothing for this project's EKF/Nav2
+         goals). wheel_separation/wheel_radius reuse the SAME properties the
+         URDF geometry and inertia already use, so the plugin can't
+         silently drift out of sync with the physical model.
+
+         Deliberately NO <tf_topic> here: this plugin computes odom purely
+         from wheel rotation (no slip model, no IMU), and CLAUDE.md's dual-
+         EKF architecture reserves odom -> base_link for the LOCAL EKF
+         (M4). If this plugin also broadcast that transform, base_footprint
+         would end up with two competing parents the moment the EKF starts
+         publishing - exactly the "more than one publisher per edge" TF bug
+         this project is explicitly trying to avoid. odom_topic below is
+         named "wheel/odometry", not "odom", so it's unambiguous that this
+         is raw wheel-encoder-only odometry, not the frame.
+
+         child_frame_id is base_footprint, NOT base_link - flagging for M4:
+         robot_localization's `base_link_frame` param (a misleading name;
+         it just means "the body frame the filter tracks") must be set to
+         "base_footprint" to match, or every wheel/odometry message's
+         child frame silently disagrees with what the EKF thinks it's
+         estimating. This is consistent with OdometryPublisher's
+         robot_base_frame below, which is also base_footprint. -->
+    <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+      <left_joint>left_wheel_joint</left_joint>
+      <right_joint>right_wheel_joint</right_joint>
+      <wheel_separation>${track_width}</wheel_separation>
+      <wheel_radius>${wheel_radius}</wheel_radius>
+      <!-- Operational limits for a ~12kg UGV on modest hub motors - chosen
+           for controllable, demonstrable motion (including the low-
+           friction-patch slip test), not pulled from a real motor
+           datasheet we don't have. Said plainly rather than dressed up as
+           derived. -->
+      <max_linear_velocity>1.0</max_linear_velocity>
+      <min_linear_velocity>-1.0</min_linear_velocity>
+      <max_linear_acceleration>0.8</max_linear_acceleration>
+      <min_linear_acceleration>-0.8</min_linear_acceleration>
+      <max_angular_velocity>2.0</max_angular_velocity>
+      <min_angular_velocity>-2.0</min_angular_velocity>
+      <max_angular_acceleration>1.5</max_angular_acceleration>
+      <min_angular_acceleration>-1.5</min_angular_acceleration>
+      <topic>cmd_vel</topic>
+      <odom_topic>wheel/odometry</odom_topic>
+      <frame_id>wheel_odom</frame_id>
+      <child_frame_id>base_footprint</child_frame_id>
+      <odom_publish_frequency>50</odom_publish_frequency>
+    </plugin>
+
+    <!-- Publishes /joint_states for the two continuous wheel joints so
+         robot_state_publisher can compute their TF without any GUI slider
+         standing in for it, the way M2's display.launch.py needed. -->
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <joint_name>left_wheel_joint</joint_name>
+      <joint_name>right_wheel_joint</joint_name>
+      <topic>joint_states</topic>
+      <update_rate>50</update_rate>
+    </plugin>
+
+    <!-- Ground truth: Gazebo's own physics-engine pose/twist for the
+         robot, independent of every sensor above. "Gazebo publishes true
+         pose; log it" - this is that, wired in from the start rather than
+         bolted on when M6's evaluation needs it. dimensions=3 for full 3D
+         pose/twist, matching the 3D EKF this project fuses into later (a
+         2D-only ground truth would silently throw away exactly the
+         roll/pitch information M4 is fusing).
+
+         Also deliberately no <tf_topic>: this is a data stream for later
+         plotting/ATE-RPE, not a TF source - it must never compete with the
+         real map -> odom -> base_link chain the EKFs own. odom_frame is
+         named "ground_truth", nothing else in this project will ever use
+         that name for a real TF frame. -->
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>ground_truth</odom_frame>
+      <robot_base_frame>base_footprint</robot_base_frame>
+      <odom_topic>ground_truth/odometry</odom_topic>
+      <odom_publish_frequency>50</odom_publish_frequency>
+      <dimensions>3</dimensions>
+    </plugin>
+  </gazebo>
+
+  <!-- ================= Gazebo materials =================
+       Mirrors the rviz materials.xacro colors so the sim view and rviz
+       view read as the same robot. -->
+  <gazebo reference="base_link">
+    <material>
+      <ambient>0.35 0.35 0.38 1.0</ambient>
+      <diffuse>0.35 0.35 0.38 1.0</diffuse>
+      <specular>0.3 0.3 0.3 1.0</specular>
+    </material>
+  </gazebo>
+  <gazebo reference="left_wheel_link">
+    <material>
+      <ambient>0.08 0.08 0.08 1.0</ambient>
+      <diffuse>0.08 0.08 0.08 1.0</diffuse>
+      <specular>0.1 0.1 0.1 1.0</specular>
+    </material>
+    <!-- Real rubber-tire-on-dry-ground friction (~0.9, typical cited range
+         0.7-1.0), applied per wheel so the low-friction patch's contrast
+         (mu=0.08, see fusion_world.sdf) is against a physically real
+         baseline instead of ODE's silent mu=1.0 default. -->
+    <collision>
+      <surface>
+        <friction>
+          <ode>
+            <mu>0.9</mu>
+            <mu2>0.9</mu2>
+          </ode>
+        </friction>
+      </surface>
+    </collision>
+  </gazebo>
+  <gazebo reference="right_wheel_link">
+    <material>
+      <ambient>0.08 0.08 0.08 1.0</ambient>
+      <diffuse>0.08 0.08 0.08 1.0</diffuse>
+      <specular>0.1 0.1 0.1 1.0</specular>
+    </material>
+    <collision>
+      <surface>
+        <friction>
+          <ode>
+            <mu>0.9</mu>
+            <mu2>0.9</mu2>
+          </ode>
+        </friction>
+      </surface>
+    </collision>
+  </gazebo>
+  <gazebo reference="caster_link">
+    <material>
+      <ambient>0.2 0.2 0.2 1.0</ambient>
+      <diffuse>0.2 0.2 0.2 1.0</diffuse>
+      <specular>0.2 0.2 0.2 1.0</specular>
+    </material>
+    <!-- mu=0: this is what actually makes the caster "frictionless" per
+       fusion_bot.urdf.xacro's comment - without this override ODE's
+       default (nonzero) friction applies here instead, and the caster
+       drags against the ground on every drive test including the
+       low-friction-patch slip test, corrupting the very kinematics this
+       caster is supposed to stay out of the way of. -->
+    <collision>
+      <surface>
+        <friction>
+          <ode>
+            <mu>0.0</mu>
+            <mu2>0.0</mu2>
+          </ode>
+        </friction>
+      </surface>
+    </collision>
+  </gazebo>
+  <gazebo reference="imu_link">
+    <material>
+      <ambient>1.0 0.45 0.0 1.0</ambient>
+      <diffuse>1.0 0.45 0.0 1.0</diffuse>
+      <specular>0.2 0.2 0.2 1.0</specular>
+    </material>
+  </gazebo>
+  <gazebo reference="gps_link">
+    <material>
+      <ambient>0.1 0.55 1.0 1.0</ambient>
+      <diffuse>0.1 0.55 1.0 1.0</diffuse>
+      <specular>0.2 0.2 0.2 1.0</specular>
+    </material>
+  </gazebo>
+
+</robot>

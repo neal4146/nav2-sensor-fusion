@@ -1,0 +1,324 @@
+<?xml version="1.0"?>
+<robot name="fusion_bot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:include filename="$(find fusion_bot_description)/urdf/materials.xacro"/>
+  <xacro:include filename="$(find fusion_bot_description)/urdf/inertial_macros.xacro"/>
+
+  <!-- ================= Physical parameters =================
+       Small outdoor-UGV scale (not TurtleBot3/tabletop scale): GPS fusion
+       (M4) and the world's GPS-denied/low-friction test features (M3) only
+       mean something at a scale where they're real obstacles, not a desk
+       demo. Every number below is justified, not a placeholder - see
+       CLAUDE.md's "no magic numbers" rule. -->
+
+  <!-- Chassis: comparable to a scaled-down Jackal-class research UGV
+       (frame + battery + compute), sized so the 0.40m track width below
+       gives a stable footprint without being oversized. -->
+  <xacro:property name="chassis_length" value="0.45"/>
+  <xacro:property name="chassis_width" value="0.35"/>
+  <xacro:property name="chassis_height" value="0.20"/>
+  <xacro:property name="chassis_mass" value="12.0"/>
+
+  <!-- Clearance between the wheel-axle line and the chassis underside, so
+       the chassis doesn't visually/physically intersect the axle. -->
+  <xacro:property name="chassis_ground_clearance" value="0.02"/>
+
+  <!-- Wheels: radius chosen to clear the low-friction patch geometry
+       planned for the M3 world. Mass is a hub-motor wheel assembly
+       (tire + rim + motor) - NOT derived from a bulk material density,
+       since a real hub-motor wheel is a composite part a BOM would list by
+       manufacturer spec (comparable to a commercial ~160mm hub-motor
+       wheel), not a solid block of one material. -->
+  <xacro:property name="wheel_radius" value="0.08"/>
+  <xacro:property name="wheel_width" value="0.04"/>
+  <xacro:property name="wheel_mass" value="0.8"/>
+
+  <!-- Track width: wheels sit ~2.5cm proud of the 0.35m chassis on each
+       side, a common real-UGV choice for tip-over stability margin. -->
+  <xacro:property name="track_width" value="0.40"/>
+
+  <!-- Caster: standard small swivel-caster size/mass (light stamped
+       steel/nylon assembly). Modeled as a sphere - the usual simplification
+       for a passive caster when its steering/rolling dynamics aren't being
+       simulated. The sphere alone does NOT make it frictionless: URDF has
+       no <surface>/<friction> element, so without an explicit override this
+       collision would inherit ODE's default (nonzero) friction and drag
+       against the ground like a fixed skid, corrupting exactly the clean
+       differential-drive kinematics this caster's placement is meant to
+       stay out of the way of. The actual mu=0 override lives in
+       fusion_bot.gazebo.xacro (reference="caster_link") - Gazebo-only
+       physics data has no home in a plain URDF file. -->
+  <xacro:property name="caster_radius" value="0.03"/>
+  <xacro:property name="caster_mass" value="0.15"/>
+
+  <!-- Caster x: inset 5cm forward of the rear edge so it stays under the
+       chassis silhouette instead of protruding past it. -->
+  <xacro:property name="caster_x" value="${-(chassis_length/2.0 - 0.05)}"/>
+  <!-- Caster z: DERIVED, not eyeballed. Puts the caster's ground-contact
+       point at the same z as the driven wheels' contact patch - get this
+       wrong and the robot either tips or floats one corner in rviz. -->
+  <xacro:property name="caster_z" value="${-(wheel_radius - caster_radius)}"/>
+
+  <!-- IMU: deliberately offset from the rotation centre (base_link) rather
+       than mounted at it. Forward-and-up sensor-mast placement - large
+       enough that the centripetal (omega^2 * r) and tangential (alpha x r)
+       lever-arm terms are NOT negligible in the IMU's specific-force
+       reading during rotation. M3.5/M4 have to account for this
+       explicitly; it is not swept under the rug by mounting the IMU at the
+       origin like a tutorial would.
+
+       Mast height is DERIVED from the chassis roof height, not eyeballed:
+       the chassis top surface sits at
+       (chassis_ground_clearance + chassis_height) = 0.22m above base_link,
+       so the IMU is placed a further imu_mast_height above that. Get this
+       wrong (e.g. a flat z offset less than the roof height) and the IMU
+       box renders embedded inside the opaque chassis geometry - invisible
+       in rviz even though the joint/link are perfectly valid. -->
+  <xacro:property name="imu_offset_x" value="0.15"/>
+  <xacro:property name="imu_offset_y" value="0.0"/>
+  <xacro:property name="imu_mast_height" value="0.05"/>
+  <xacro:property name="imu_offset_z" value="${chassis_ground_clearance + chassis_height + imu_mast_height}"/>
+  <xacro:property name="imu_size" value="0.03"/>
+  <!-- Thin support post rendered between the chassis roof and the IMU
+       block, spanning the mast height above so the sensor doesn't render
+       as a disconnected floating box - a real off-center IMU mount is a
+       physical bracket, not empty space. -->
+  <xacro:property name="imu_mast_radius" value="0.006"/>
+
+  <!-- GPS antenna: deliberately offset from base_link like the IMU, but
+       for a different physical reason and with a different failure mode
+       downstream. Mounted rearward (away from the forward IMU mast, so the
+       two aren't co-located for no reason) and on a TALLER mast, since a
+       real GPS patch antenna needs unobstructed sky view above the IMU,
+       chassis, and any other rooftop equipment - a physical siting
+       constraint, not a styling choice.
+
+       Why the offset matters for M4 (navsat_transform_node): GPS is a
+       POSITION sensor, so the relevant error mode isn't a specific-force
+       lever arm like the IMU's - it's a HEADING-dependent lever arm.
+       navsat_transform_node looks up the TF transform from base_link to
+       this fix's frame_id (gps_link) and rotates that offset into the
+       world frame using the current yaw estimate before fusing the fix.
+       If yaw has an error of psi_err at the moment of the fix, the antenna
+       offset gets rotated wrong by that much, injecting a position error
+       of roughly (lever_arm * sin(psi_err)) into the fused pose - e.g. at
+       this ~0.34m lever arm, a mere 5 degree heading error already
+       contributes ~3cm of apparent position error, on top of whatever the
+       GPS's own horizontal noise is. Heading initialization quality
+       (M4's observability discussion) therefore matters more than it
+       would for a GPS antenna mounted at the origin. -->
+  <xacro:property name="gps_offset_x" value="-0.10"/>
+  <xacro:property name="gps_offset_y" value="0.0"/>
+  <xacro:property name="gps_mast_height" value="0.10"/>
+  <xacro:property name="gps_offset_z" value="${chassis_ground_clearance + chassis_height + gps_mast_height}"/>
+  <!-- Modeled as a squat puck (typical GPS patch-antenna housing
+       proportions), not a sphere/box like the other sensors - visually
+       distinct so it isn't mistaken for the IMU in rviz. -->
+  <xacro:property name="gps_antenna_radius" value="0.025"/>
+  <xacro:property name="gps_antenna_height" value="0.01"/>
+  <xacro:property name="gps_mast_radius" value="0.006"/>
+
+  <!-- ================= base_footprint / base_link =================
+       base_footprint: virtual, ground-projected frame with no geometry or
+       inertia - the REP-105/Nav2 convention for the TF root a 2D costmap
+       reasons about. Nothing publishes a parent for it yet; that becomes
+       odom's job starting M3.
+
+       base_link: the chassis body itself, positioned at wheel-axle height
+       above base_footprint. This is also the differential-drive rotation
+       centre (x=0, y=0, on the line between the two wheel axles), which is
+       what makes the wheel odometry Jacobian in M3.5 clean. -->
+
+  <link name="base_footprint"/>
+
+  <joint name="base_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 ${wheel_radius}" rpy="0 0 0"/>
+  </joint>
+
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 ${chassis_ground_clearance + chassis_height/2.0}" rpy="0 0 0"/>
+      <geometry>
+        <box size="${chassis_length} ${chassis_width} ${chassis_height}"/>
+      </geometry>
+      <material name="chassis_grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${chassis_ground_clearance + chassis_height/2.0}" rpy="0 0 0"/>
+      <geometry>
+        <box size="${chassis_length} ${chassis_width} ${chassis_height}"/>
+      </geometry>
+    </collision>
+    <xacro:box_inertia mass="${chassis_mass}" x="${chassis_length}" y="${chassis_width}" z="${chassis_height}">
+      <origin xyz="0 0 ${chassis_ground_clearance + chassis_height/2.0}" rpy="0 0 0"/>
+    </xacro:box_inertia>
+  </link>
+
+  <!-- ================= Driven wheels =================
+       continuous joints, axis="0 1 0": REP-103 is x-forward/y-left/z-up
+       (right-handed), so a wheel rolling forward spins about +Y. Left
+       wheel at +track_width/2, right at -track_width/2 - do not transpose. -->
+
+  <xacro:macro name="wheel" params="prefix reflect">
+    <link name="${prefix}_wheel_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+        </geometry>
+        <material name="wheel_black"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+        </geometry>
+      </collision>
+      <xacro:cylinder_inertia mass="${wheel_mass}" radius="${wheel_radius}" length="${wheel_width}">
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+      </xacro:cylinder_inertia>
+    </link>
+
+    <joint name="${prefix}_wheel_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="${prefix}_wheel_link"/>
+      <origin xyz="0 ${reflect * track_width/2.0} 0" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:wheel prefix="left" reflect="1"/>
+  <xacro:wheel prefix="right" reflect="-1"/>
+
+  <!-- ================= Passive rear caster ================= -->
+
+  <link name="caster_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <sphere radius="${caster_radius}"/>
+      </geometry>
+      <material name="caster_dark_grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <sphere radius="${caster_radius}"/>
+      </geometry>
+    </collision>
+    <xacro:sphere_inertia mass="${caster_mass}" radius="${caster_radius}">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </xacro:sphere_inertia>
+  </link>
+
+  <joint name="caster_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="caster_link"/>
+    <origin xyz="${caster_x} 0 ${caster_z}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ================= IMU (deliberately off-centre) ================= -->
+
+  <link name="imu_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="${imu_size} ${imu_size} ${imu_size/2.0}"/>
+      </geometry>
+      <material name="imu_accent"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="${imu_size} ${imu_size} ${imu_size/2.0}"/>
+      </geometry>
+    </collision>
+    <!-- Support post: spans from the chassis roof (imu_mast_height below
+         this link's origin, since imu_offset_z was built from roof height
+         + imu_mast_height) up to the underside of the IMU box. Lumped into
+         the same link rather than a separate joint since it's a rigid,
+         permanent bracket - no reason to give it its own DOF. -->
+    <visual>
+      <origin xyz="0 0 ${-imu_mast_height/2.0}" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="${imu_mast_radius}" length="${imu_mast_height}"/>
+      </geometry>
+      <material name="caster_dark_grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${-imu_mast_height/2.0}" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="${imu_mast_radius}" length="${imu_mast_height}"/>
+      </geometry>
+    </collision>
+    <!-- IMU mass/board is negligible relative to the chassis; a nominal
+         small mass keeps the link physically valid without meaningfully
+         perturbing the robot's overall inertia. Lumped at the sensor box's
+         origin - the mast's own mass is negligible relative to even this. -->
+    <xacro:box_inertia mass="0.05" x="${imu_size}" y="${imu_size}" z="${imu_size/2.0}">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </xacro:box_inertia>
+  </link>
+
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="${imu_offset_x} ${imu_offset_y} ${imu_offset_z}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ================= GPS antenna (deliberately off-centre) ================= -->
+
+  <link name="gps_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="${gps_antenna_radius}" length="${gps_antenna_height}"/>
+      </geometry>
+      <material name="gps_accent"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="${gps_antenna_radius}" length="${gps_antenna_height}"/>
+      </geometry>
+    </collision>
+    <!-- Same support-post treatment as the IMU mast: derived span from the
+         chassis roof up to the antenna puck, not a disconnected floating
+         object. -->
+    <visual>
+      <origin xyz="0 0 ${-gps_mast_height/2.0}" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="${gps_mast_radius}" length="${gps_mast_height}"/>
+      </geometry>
+      <material name="caster_dark_grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${-gps_mast_height/2.0}" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="${gps_mast_radius}" length="${gps_mast_height}"/>
+      </geometry>
+    </collision>
+    <!-- Antenna + mast mass negligible relative to the chassis, same
+         reasoning as imu_link. -->
+    <xacro:cylinder_inertia mass="0.05" radius="${gps_antenna_radius}" length="${gps_antenna_height}">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </xacro:cylinder_inertia>
+  </link>
+
+  <joint name="gps_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="gps_link"/>
+    <origin xyz="${gps_offset_x} ${gps_offset_y} ${gps_offset_z}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Included last, not with materials/inertial_macros at the top: its
+       plugin blocks reference properties (wheel_radius, track_width, ...)
+       defined above, and xacro resolves ${...} in definition order. URDF
+       parsers that don't know Gazebo (check_urdf, rviz's RobotModel) just
+       ignore every <gazebo> element, so this is safe to always include -
+       M2's no-sim verification never needed a conditional here. -->
+  <xacro:include filename="$(find fusion_bot_description)/urdf/fusion_bot.gazebo.xacro"/>
+
+</robot>

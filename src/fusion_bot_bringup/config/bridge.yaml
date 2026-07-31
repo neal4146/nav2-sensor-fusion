@@ -1,0 +1,61 @@
+# ros_gz_bridge topic map for fusion_bot in fusion_world.
+#
+# Every gz_topic_name here matches a <topic> element set explicitly in
+# fusion_bot.gazebo.xacro or is a fixed gz-sim topic (clock) - nothing here
+# relies on guessing gz-sim's auto-generated scoped topic names.
+#
+# Deliberately NOT bridged: any TF-carrying gz topic. Every plugin that
+# could publish one (DiffDrive, OdometryPublisher) has its <tf_topic>
+# omitted in the xacro specifically so there is nothing to bridge here -
+# TF for this robot comes only from robot_state_publisher (fixed joints +
+# joint_states), keeping "exactly one publisher per edge" true by
+# construction rather than by bridge-config discipline.
+
+- ros_topic_name: "clock"
+  gz_topic_name: "/clock"
+  ros_type_name: "rosgraph_msgs/msg/Clock"
+  gz_type_name: "gz.msgs.Clock"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "cmd_vel"
+  gz_topic_name: "cmd_vel"
+  ros_type_name: "geometry_msgs/msg/Twist"
+  gz_type_name: "gz.msgs.Twist"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "joint_states"
+  gz_topic_name: "joint_states"
+  ros_type_name: "sensor_msgs/msg/JointState"
+  gz_type_name: "gz.msgs.Model"
+  direction: GZ_TO_ROS
+
+# Raw wheel-encoder odometry (DiffDrive plugin). Input to the local EKF in
+# M4 - NOT the "odom" frame, see fusion_bot.gazebo.xacro for why.
+- ros_topic_name: "wheel/odometry"
+  gz_topic_name: "wheel/odometry"
+  ros_type_name: "nav_msgs/msg/Odometry"
+  gz_type_name: "gz.msgs.Odometry"
+  direction: GZ_TO_ROS
+
+# Ground truth (OdometryPublisher plugin, reads physics state directly).
+# For M6's ATE/RPE evaluation and for gps_denial_node's zone check.
+- ros_topic_name: "ground_truth/odometry"
+  gz_topic_name: "ground_truth/odometry"
+  ros_type_name: "nav_msgs/msg/Odometry"
+  gz_type_name: "gz.msgs.Odometry"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "imu"
+  gz_topic_name: "imu"
+  ros_type_name: "sensor_msgs/msg/Imu"
+  gz_type_name: "gz.msgs.IMU"
+  direction: GZ_TO_ROS
+
+# Raw simulated fix, upstream of gps_denial_node's covered-corridor
+# dropout. Nothing downstream should ever subscribe to this directly -
+# see gps/fix below.
+- ros_topic_name: "gps/fix_raw"
+  gz_topic_name: "gps/fix_raw"
+  ros_type_name: "sensor_msgs/msg/NavSatFix"
+  gz_type_name: "gz.msgs.NavSat"
+  direction: GZ_TO_ROS

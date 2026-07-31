@@ -1,0 +1,217 @@
+<?xml version="1.0" ?>
+<!--
+  Purpose-built world for the sensor-fusion evaluation this project is
+  about, not a stock demo arena. Every feature exists to exercise a
+  specific failure mode from CLAUDE.md's evaluation plan:
+
+    x in [ 0,  4]  open ground   - baseline driving, nothing under test
+    x in [ 4,  7]  low_friction_patch  - wheel-slip injection (M6)
+    x in [10, 16]  gps_denied_corridor - GPS-dropout injection (M6),
+                    physically a roofed structure; the actual fix-dropout
+                    behavior is implemented in gps_denial_node.py (M3),
+                    since gz-sim's navsat sensor has no line-of-sight/
+                    occlusion model of its own - a roof alone doesn't turn
+                    off a simulated GPS sensor.
+    x > 16         open ground   - room to observe recovery after each zone
+
+  Robot spawns at the origin and drives in +X to hit both zones in turn.
+-->
+<sdf version="1.8">
+  <world name="fusion_world">
+
+    <physics type="ode">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>250</real_time_update_rate>
+    </physics>
+
+    <!-- Arbitrary flat-terrain reference point (open field, mid-latitude,
+         ~250m elevation) - this only sets the lat/lon/alt the simulated
+         GPS fix reports, it has no effect on the physics. -->
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>39.0997</latitude_deg>
+      <longitude_deg>-94.5786</longitude_deg>
+      <elevation>250.0</elevation>
+      <heading_deg>0.0</heading_deg>
+    </spherical_coordinates>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-contact-system" name="gz::sim::systems::Contact"/>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <light name="sun" type="directional">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 20 0 0 0</pose>
+      <diffuse>0.9 0.9 0.85 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <attenuation>
+        <range>1000</range>
+        <constant>0.9</constant>
+        <linear>0.01</linear>
+        <quadratic>0.001</quadratic>
+      </attenuation>
+      <direction>-0.4 0.2 -0.9</direction>
+    </light>
+
+    <!-- Baseline outdoor ground: dry packed earth / light gravel, mu=0.9
+         (typical cited range 0.7-1.0 for rubber-on-dirt). This is the
+         surface the wheels' own mu=0.9 (set in fusion_bot.gazebo.xacro) is
+         compared against everywhere except the patch below. -->
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>60 20</size>
+            </plane>
+          </geometry>
+          <surface>
+            <friction>
+              <ode>
+                <mu>0.9</mu>
+                <mu2>0.9</mu2>
+              </ode>
+            </friction>
+          </surface>
+        </collision>
+        <visual name="visual">
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>60 20</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.55 0.5 0.42 1</ambient>
+            <diffuse>0.55 0.5 0.42 1</diffuse>
+            <specular>0.1 0.1 0.1 1</specular>
+          </material>
+        </visual>
+      </link>
+      <pose>8 0 0 0 0 0</pose>
+    </model>
+
+    <!-- Low-friction patch: mu=0.08, representative of an icy/wet-oil
+         surface (typical cited range 0.05-0.15 for ice). Sits a hair above
+         the ground plane (z=0.005) so ODE resolves it as the contact
+         surface, not the ground underneath it, without visibly floating. -->
+    <model name="low_friction_patch">
+      <static>true</static>
+      <pose>5.5 0 0.005 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>3.0 2.5 0.01</size>
+            </box>
+          </geometry>
+          <surface>
+            <friction>
+              <ode>
+                <mu>0.08</mu>
+                <mu2>0.08</mu2>
+              </ode>
+            </friction>
+          </surface>
+        </collision>
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>3.0 2.5 0.01</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.55 0.75 0.9 1</ambient>
+            <diffuse>0.55 0.75 0.9 1</diffuse>
+            <specular>0.6 0.6 0.6 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- GPS-denied corridor: an open-sided carport-style roof (4 support
+         columns + a roof slab), 6m long x 4m wide, 3m clearance - tall and
+         wide enough that this is purely a sky-occlusion feature, not an
+         obstacle-avoidance one (dynamic obstacles for that are M5's job).
+         Its footprint (x:[10,16], y:[-2,2]) matches the zone bounds given
+         to gps_denial_node.py in sim.launch.py - keep them in sync if this
+         pose ever changes. -->
+    <model name="gps_denied_corridor">
+      <static>true</static>
+      <pose>13 0 0 0 0 0</pose>
+      <link name="roof">
+        <pose>0 0 3.0 0 0 0</pose>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>6.0 4.0 0.15</size>
+            </box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>6.0 4.0 0.15</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.5 0.15 0.15 1</ambient>
+            <diffuse>0.5 0.15 0.15 1</diffuse>
+            <specular>0.3 0.3 0.3 1</specular>
+          </material>
+        </visual>
+      </link>
+      <link name="column_front_left">
+        <pose>2.7 1.8 1.5 0 0 0</pose>
+        <collision name="collision">
+          <geometry><cylinder><radius>0.1</radius><length>3.0</length></cylinder></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><cylinder><radius>0.1</radius><length>3.0</length></cylinder></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material>
+        </visual>
+      </link>
+      <link name="column_front_right">
+        <pose>2.7 -1.8 1.5 0 0 0</pose>
+        <collision name="collision">
+          <geometry><cylinder><radius>0.1</radius><length>3.0</length></cylinder></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><cylinder><radius>0.1</radius><length>3.0</length></cylinder></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material>
+        </visual>
+      </link>
+      <link name="column_rear_left">
+        <pose>-2.7 1.8 1.5 0 0 0</pose>
+        <collision name="collision">
+          <geometry><cylinder><radius>0.1</radius><length>3.0</length></cylinder></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><cylinder><radius>0.1</radius><length>3.0</length></cylinder></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material>
+        </visual>
+      </link>
+      <link name="column_rear_right">
+        <pose>-2.7 -1.8 1.5 0 0 0</pose>
+        <collision name="collision">
+          <geometry><cylinder><radius>0.1</radius><length>3.0</length></cylinder></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><cylinder><radius>0.1</radius><length>3.0</length></cylinder></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+  </world>
+</sdf>

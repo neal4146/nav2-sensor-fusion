@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>fusion_bot_description</name>
+  <version>0.1.0</version>
+  <description>
+    URDF/xacro description of the differential-drive robot used for the
+    IMU + wheel odometry + GPS fusion study. Owns the kinematic tree and the
+    Gazebo sensor plugin declarations; owns no runtime logic.
+  </description>
+  <maintainer email="nealmehta2005@gmail.com">Neal Mehta</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <!-- exec_depend, not build_depend: this package ships data files (xacro,
+       meshes, rviz configs), not compiled artifacts. Nothing is needed at
+       build time; these packages must merely be present when we launch. -->
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>joint_state_publisher_gui</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
