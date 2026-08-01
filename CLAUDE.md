@@ -251,7 +251,7 @@ Assistants working on this repo must uphold that thesis. Concretely:
 - [x] **M3** — Gazebo sim, sensor plugins (diff drive, IMU, NavSat), ros_gz
       bridge. Purpose-built world with GPS-denied zone + low-friction patch.
       Ground-truth pose logged from the start.
-- [ ] **M3.5** — **Sensor characterization.** Static IMU run, Allan deviation,
+- [x] **M3.5** — **Sensor characterization.** Static IMU run, Allan deviation,
       encoder quantization propagation. Produces the numbers M4 consumes.
       This milestone is what makes the covariances defensible.
 - [ ] **M4** — Dual-EKF + `navsat_transform_node`. Covariances from M3.5, each
@@ -267,5 +267,4 @@ entry and `docs/learning/` chapter exist. M7 is not "write the README from
 scratch" — by then the README should already be current, and M7 is the final
 edit pass plus CI.
 
-Current documentation state: M1–M3 logged and taught; M3.5 has a planning
-placeholder in the log awaiting results.
+Current documentation state: M1–M3.5 logged and taught. M4 is next.

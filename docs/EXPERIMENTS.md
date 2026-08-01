@@ -13,10 +13,10 @@ is stale and is the bug.*
 
 | ID | Question | Status | Current answer |
 |---|---|---|---|
-| **E1** | Does the sim produce the IMU noise density declared? | not started | — |
-| **E2** | What is the per-axis GPS error? | **preliminary** | σ_N = 2.27 m, σ_E = 1.83 m at N=100. Confirms the mechanism; too few samples to set `R` from. |
-| **E3** | Is the derived wheel-odometry covariance correct? | not started | — |
-| **E4** | Does the IMU lever arm produce a measurable signal? | not started | — |
+| **E1** | Does the sim produce the IMU noise density declared? | **done — PASS** | All 6 axes within ±7.3% of BMI088 density, N=180001 @ 200Hz. No bias floor. |
+| **E2** | What is the per-axis GPS error? | **done** | σ_N=2.1211±0.011m, σ_E=1.6494±0.0085m, N=72002. Ratio matches cos(lat) to 0.21%. |
+| **E3** | Is the derived wheel-odometry covariance correct? | **done — see FINDING** | slope=1.000001, residual~2μm. Sim has NO encoder-noise model; derived R stands for real hardware regardless. |
+| **E4** | Does the IMU lever arm produce a measurable signal? | **done — centripetal PASS** | Fitted lever arm 0.1506m matches design 0.15m to 0.4%. Tangential check inconclusive. |
 | **E5** | Does fusion help under wheel slip? | **blocked (P1)** | Patch cannot induce slip as configured. Needs a decision. |
 | **E6** | What happens during/after GPS dropout? | **needs decision (P2)** | Predicted null result — corridor too short to degrade anything. |
 | **E7** | How long until heading converges from bad init? | not started | Needs M4. Highest value per P3. |
@@ -34,8 +34,13 @@ place to see everything currently known.
 | `sdformat_urdf` lumps fixed-joint chains; sensors on lumped links attach to the wrong body | settled — fixed and verified | log, M3 FINDING |
 | gz-sim 8.11.0 applies NavSat horizontal noise in **degrees**, not metres | settled — confirmed by calibration run (1:1 ratio) | log, M3 FINDING |
 | xacro's scientific notation (`1.9e-05`) is parsed as `0` by this SDF parser | settled — decimal literal required | log, M3 FINDING |
-| GPS horizontal error is **anisotropic**; no single degrees-value is exact on both axes | mechanism settled; magnitude preliminary → **E2** | log, M3 corrections |
+| GPS horizontal error is **anisotropic**; no single degrees-value is exact on both axes | settled — measured, N=72002 (E2) | log, M3 corrections + M3.5 |
 | Caster had no friction override and was dragging | settled — `mu=0` added, verified via `gz sdf -p` | log, M3 corrections |
+| Exactly-zero friction (`mu=0`) + a coarse physics step is a real ODE instability, not a caster-fix bug | settled — reproduced and fixed by reverting step size | log, M3.5 E4 |
+| gz-sim's DiffDrive has NO encoder-noise model — odometry is exact | settled — confirmed via plugin binary + E3 residual (1.7e-6 m) | log, M3.5 E3 |
+| `ground_truth/odometry` occasionally emits one corrupted sample (repeats an impossible value a few times) | settled — filtered via median, not investigated further | log, M3.5 E4 |
+| IMU lever-arm prediction must use only the horizontal offset component for a pure-yaw spin, not the full 3D magnitude | settled — geometry, confirmed against measured data (E4) | log, M3.5 E4 |
+| DiffDrive achieves ~1.111× commanded angular velocity | observed, repeatable, **not yet explained** | log, M3.5 E4 open item |
 | Slip threshold on the patch (0.785 m/s²) is below the drive's accel limit (0.8) | arithmetic settled; **decision pending** | P1 below |
 | 6 m GPS denial produces less error than the GPS it replaces | arithmetic settled; **decision pending** | P2 below |
 | Heading is gyro-**bias**-limited, not noise-limited (~700× at 100 s) | arithmetic settled | P3 below |
@@ -271,7 +276,7 @@ Status: `planned` · `running` · `done` · `blocked`
 
 ### E1 — Does the simulated IMU produce the noise density it was told to?
 
-**Status:** planned (M3.5) · **Blocks:** E3, E4, and every covariance in M4
+**Status:** done — PASS · **Blocked:** E3, E4, and every covariance in M4 (now unblocked)
 
 **Question.** Is the Allan deviation of a static IMU run consistent with the
 BMI088 figures declared in `fusion_bot.gazebo.xacro`?
@@ -301,13 +306,19 @@ sequence of known density before trusting it on real data.
 **Falsified if** σ_A(1 s) differs from declared by > 10%, or a flat floor
 appears where no in-run bias was configured.
 
-**Result:** *(pending)*
+**Result:** PASS. All 6 axes within ±7.3% of declared BMI088 density
+(gyro: +2.9%, +7.3%, −0.6%; accel: +4.0%, +5.9%, +3.1%), well inside the
+10% falsification bound. Slopes −0.42 to −0.55 (expect −0.5), N=180001 @
+genuine 200Hz over 900s. No flattening at large τ in any axis — no bias
+floor, as predicted. Full detail + a real methodology bug (a coarse physics
+step silently throttled the sensor to 20Hz on the first attempt) in the
+log's M3.5 entry.
 
 ---
 
 ### E2 — What is the actual per-axis GPS error?
 
-**Status:** planned (M3.5) · preliminary N = 100 exists
+**Status:** done · N = 72,002 (superseded the N=100 preliminary)
 
 **Question.** What are σ_east and σ_north in metres, and does their ratio
 match `cos(latitude)`?
@@ -334,13 +345,16 @@ against `cos(latitude)`.
 confidence interval — which would mean the mechanism is not what the M3
 finding claims.
 
-**Result:** *(pending — preliminary above is not the answer)*
+**Result:** NOT falsified — confirmed cleanly. σ_north = 2.1211±0.0110m
+(theory 2.1233m), σ_east = 1.6494±0.0085m (theory 1.6478m), N=72002 over
+2h sim time. Ratio 0.7777 vs cos(39.0997°)=0.7760, only +0.21% off, well
+inside the CI. M4's GPS `R` uses these measured values directly.
 
 ---
 
 ### E3 — Is the derived wheel-odometry covariance correct?
 
-**Status:** planned (M3.5)
+**Status:** done — see FINDING (sim has no encoder-noise model)
 
 **Question.** Does the residual between `/wheel/odometry` and ground truth, on
 good ground with no slip, match the covariance derived from encoder
@@ -378,13 +392,23 @@ scale factor.
 effective wheel radius, which on real hardware is exactly how you would
 calibrate it.
 
-**Result:** *(pending)*
+**Result:** Falsified in the interesting direction — residual scatter
+(1.71e-6 m) is *six orders of magnitude* below the predicted 8.9e-5 m/s, not
+merely off. Slope = 1.000001 (no simulated radius error either). Cause:
+confirmed via `strings` on the plugin binary that gz-sim's DiffDrive has no
+encoder-noise model at all — it computes odometry directly from the
+continuous joint angle. So this doesn't falsify the *derivation*, it
+falsifies the premise that the simulator would reproduce it: there's no sim
+noise floor to check the derivation against. `R_wheel_odom` still stands,
+for real hardware, regardless. (First attempt also caught a real test-setup
+bug — driving immediately after a spin test without resetting heading — see
+log.)
 
 ---
 
 ### E4 — Does the IMU lever arm produce a measurable signal?
 
-**Status:** planned (M3.5) · cheap, do it alongside E1
+**Status:** done — centripetal PASS, tangential inconclusive
 
 **Question.** During a pure spin, do the IMU's x/y accelerometer readings
 match `ω²r` (centripetal) and `αr` (tangential) for the designed 0.309 m lever
@@ -405,6 +429,12 @@ still being lumped into the chassis, this signal would be wrong.
 
 Tangential at α = 1.5 rad/s²: 0.463 m/s², 22× the noise.
 
+> **Correction found during the run (see log):** for a PURE YAW spin, only
+> the horizontal component of the IMU offset (0.15m) contributes —
+> `ω×(ω×r)` and `α×r` both kill the z-component of `r` for a z-axis
+> rotation. The table above (r=0.309m) overstates the predicted magnitude by
+> roughly 2×; the correct lever arm for this specific experiment is 0.15m.
+
 **Method.** Command a spin in place at each ω, on high-friction ground, at
 steady state. Compare measured accel x/y against prediction. Repeat with a
 commanded angular acceleration for the tangential term.
@@ -413,7 +443,20 @@ commanded angular acceleration for the tangential term.
 sensor is effectively mounted at the origin, i.e. the fixed-joint fix did not
 take.
 
-**Result:** *(pending)*
+**Result:** NOT at the noise floor — centripetal signal clearly present
+(2.2×, 8.9×, 35.6× the noise at ω=0.56, 1.11, 2.22 rad/s measured). A naive
+`-ω²·0.15` fit didn't match cleanly (implied r varied 1.76→0.55→0.25m,
+not constant), but fitting `accel_x = -(A + B·ω²)` across the three points
+gives `B=0.1506m` — matching the design lever arm to 0.4% — plus a constant
+`A=0.496 m/s²`, consistent with a small (~2.9°) chassis tilt during active
+spinning now that the caster is frictionless (nothing resists the wheel
+reaction torque). Confirms `preserveFixedJoint` took and the lever arm is
+real, once the tilt term is separated out. Tangential/angular-acceleration
+check was inconclusive — finite-differencing noisy ground-truth ω over a
+short ramp amplifies noise past usefulness; needs a better method. Full
+derivation, and two more real bugs caught along the way (a physics
+instability from an unreverted coarse step size + exact-zero friction, and
+occasional corrupted ground-truth samples), in the log.
 
 ---
 
@@ -586,38 +629,33 @@ breaks.
 
 ## What to do next, in order
 
-### 1. Resolve P1 — the slip experiment cannot currently run
+### 1. ~~Run E1, E2, E3, E4 (M3.5)~~ — done
+
+All four complete; results above and full detail in the log's M3.5 entry.
+The covariance table M4 consumes is in the log.
+
+### 2. Resolve P1 — the slip experiment cannot currently run
 
 Decide between lowering the patch μ, raising the acceleration limit, adding a
 spin-in-place to the trajectory, or some combination. Record the decision and
 the rejected alternatives in the engineering log. **This blocks E5, which is
 the experiment the project's premise rests on.**
 
-### 2. Decide on P2 — corridor length
+### 3. Decide on P2 — corridor length
 
 Either extend the GPS-denied corridor to ≥ 15 m, or move the low-friction
 patch inside it, or deliberately keep it as-is and report the null result with
 the crossover arithmetic. All three are defensible; silently keeping it and
 being surprised is not.
 
-### 3. Build the scripted trajectory driver
+### 4. Build the scripted trajectory driver
 
 **This blocks every comparative experiment.** Four configurations driven by
 hand compare the driving, not the filters. What's needed is a node or bag that
 issues a fixed, repeatable `cmd_vel` sequence — traverse the patch, spin, cross
 the corridor, return. Small piece of work, unblocks E5, E6, E8, E9.
 
-### 4. Run E1, E2, E4 (M3.5)
-
-These need no trajectory driver — E1 and E2 are stationary, E4 is a spin in
-place. They can start immediately and they produce the covariances M4 consumes.
-
-### 5. Run E3 (M3.5)
-
-Needs only a straight-line drive. Produces both the covariance validation and
-the effective-wheel-radius calibration.
-
-### 6. Then M4, then E7, then M6's E5/E6/E8/E9
+### 5. Then M4 (dual EKF, using M3.5's measured covariances), then E7, then M6's E5/E6/E8/E9
 
 ---
 

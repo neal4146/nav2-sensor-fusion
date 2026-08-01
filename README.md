@@ -12,10 +12,11 @@ not hard; getting it to navigate with a filter whose every tuning parameter
 you can defend, and with a number attached to how much the fusion improved
 things, is the interesting part.
 
-**Status: in progress.** Milestones M1–M3 complete; M3.5 (sensor
-characterisation) next. Results tables below are placeholders until M6. See
-[`docs/ENGINEERING_LOG.md`](docs/ENGINEERING_LOG.md) for the full build
-record.
+**Status: in progress.** Milestones M1–M3.5 complete; M4 (dual EKF) next.
+Every sensor covariance below is now measured or derived, not assumed — see
+[Simulator findings](#simulator-findings). Results tables below are
+placeholders until M6. See [`docs/ENGINEERING_LOG.md`](docs/ENGINEERING_LOG.md)
+for the full build record.
 
 ---
 
@@ -236,17 +237,19 @@ samples noise per output tick rather than as a continuous process, so
 datasheet densities are converted to per-sample sigmas as
 `σ_sample = density × √(rate)`:
 
-| Quantity | Source | Value |
-|---|---|---|
-| Gyro noise density | BMI088 | 0.014 °/s/√Hz |
-| Gyro σ @ 200 Hz | derived | 3.456e-3 rad/s |
-| Gyro turn-on bias σ | BMI088 ZRO | 1 °/s → 1.745e-2 rad/s |
-| Accel noise density | BMI088 | 150 µg/√Hz |
-| Accel σ @ 200 Hz | derived | 2.080e-2 m/s² |
-| Accel turn-on bias σ | BMI088 zero-g | 20 mg → 1.961e-1 m/s² |
-| GPS horizontal | NEO-M8N | 2.5 m CEP50 → σ = 2.1233 m |
-| GPS vertical | DOP argument | 2 × horizontal = 4.2466 m |
-| GPS velocity | NEO-M8N class | 0.05 m/s horizontal |
+| Quantity | Source | Declared | Measured (M3.5) |
+|---|---|---|---|
+| Gyro noise density | BMI088 | 2.4435e-4 rad/s/√Hz | 2.51–2.62e-4 (+2.9% to +7.3%) |
+| Gyro σ @ 200 Hz | derived | 3.456e-3 rad/s | — |
+| Gyro turn-on bias σ | BMI088 ZRO | 1 °/s → 1.745e-2 rad/s | consistent (all axes < 1.6σ) |
+| Accel noise density | BMI088 | 1.4711e-3 m/s²/√Hz | 1.52–1.56e-3 (+3.1% to +5.9%) |
+| Accel σ @ 200 Hz | derived | 2.080e-2 m/s² | — |
+| Accel turn-on bias σ | BMI088 zero-g | 20 mg → 1.961e-1 m/s² | consistent (all axes < 0.6σ) |
+| GPS σ_north | NEO-M8N | 2.1233 m | 2.1211 ± 0.011 m (N=72002) |
+| GPS σ_east | DOP × cos(lat) | 1.6478 m | 1.6494 ± 0.0085 m |
+| GPS σ_up | DOP argument | 4.2466 m | 4.2434 m |
+| GPS velocity | NEO-M8N class | 0.05 m/s horizontal | — |
+| Wheel odom quantisation σ_v | encoder derivation | 8.856e-5 m/s | not simulated (no encoder-noise model) |
 
 CEP50 → σ uses the Rayleigh relation `CEP50 = 1.1774 σ`. Vertical σ is set to
 2× horizontal because every visible satellite is above the horizon, so
@@ -258,7 +261,9 @@ In-run bias (`dynamic_bias_stddev`, `dynamic_bias_correlation_time`) is
 deliberately left at **zero** rather than guessed: those parameters describe a
 first-order Gauss-Markov process, and choosing a correlation time without
 data would be precisely the hand-tuning this project argues against. M3.5's
-Allan-deviation run supplies the real figure.
+Allan-deviation run confirmed no bias-instability floor appears through
+τ=90s, consistent with that choice — there is currently no in-run bias for
+M4's EKF to estimate.
 
 ### A world built for failure modes
 
@@ -317,8 +322,9 @@ degrees_stddev = meters_stddev / 111320
 
 This is calibrated on the **latitude** axis specifically (see next finding)
 so the constant has no reference-latitude dependency and can't go stale if
-the world's reference point ever changes. Verified empirically at σ_north ≈
-2.27 m against a 2.1233 m target (N = 100).
+the world's reference point ever changes. **Measured (M3.5, N = 72,002 over
+2h): σ_north = 2.1211 ± 0.011 m against a 2.1233 m target** — a tight,
+confident confirmation superseding the earlier N=100 preliminary check.
 
 ### The resulting GPS error is genuinely non-isotropic
 
@@ -327,8 +333,9 @@ east, because a degree of longitude shrinks with `cos(latitude)` while a
 degree of latitude does not — and there is no single degrees-value that is
 exact on both axes simultaneously. This project's constant is calibrated
 exact on the latitude/north axis; the longitude/east axis comes out smaller
-by a factor of `cos(latitude)` — ≈1.65 m vs the 2.1233 m north-axis target
-at this world's 39.0997° N reference (measured ≈1.83 m, N = 100).
+by a factor of `cos(latitude)` — theory 1.6478m, **measured 1.6494 ± 0.0085m**
+at this world's 39.0997° N reference (N=72,002). Ratio σ_east/σ_north =
+0.7777 vs `cos(39.0997°) = 0.7760` theory, 0.21% off.
 
 The correct response was not to fudge the number to hide that asymmetry —
 real GPS error is not isotropic either, since it depends on the visible
@@ -336,11 +343,48 @@ satellite geometry at the time of the fix, which gz-sim's per-axis model
 cannot represent at all. The simulator produced, by accident, a more
 realistic error structure than the one requested.
 
-M4 therefore sets `R` for the GPS position update **anisotropically**, and
-the "why GPS covariance is not isotropic in practice" discussion has a
-measured result behind it rather than a textbook assertion. See the
-engineering log's "M3 — Post-review corrections" entry for the full
-derivation and why the axis choice matters.
+M4 therefore sets `R` for the GPS position update **anisotropically**, using
+these measured values directly, and the "why GPS covariance is not isotropic
+in practice" discussion has a measured result behind it rather than a
+textbook assertion. See the engineering log's "M3 — Post-review corrections"
+and "M3.5" entries for the full derivation.
+
+### A coarse physics step silently throttles sensor rate
+
+Bumping the physics engine's `max_step_size` to speed up a long
+characterisation run (12.5× real-time achieved) silently capped the IMU's
+declared 200Hz `<update_rate>` to 20Hz — a sensor can't update faster than
+once per physics step. The per-sample noise magnitude itself was still
+correct (checked at the true smallest τ), but the *effective* continuous-time
+noise density it represented was inflated by √10×, since fewer, equally-noisy
+samples imply a noisier underlying process. Re-run at a step size that
+preserves the declared rate before trusting any sensor characterisation.
+
+### gz-sim's DiffDrive has no encoder-noise model
+
+Confirmed two ways: a straight-line validation run showed wheel-odometry
+residual scatter at the *micron* level (1.7e-6 m) against a derived
+quantisation-noise prediction of 8.9e-5 m/s — six orders of magnitude off —
+and `strings` on the plugin binary itself turns up no noise-related symbols
+at all. The plugin computes odometry directly from the continuous simulated
+joint angle. This doesn't invalidate the encoder-quantisation derivation
+(§ above); it means the simulator can't be used to *validate* it, since
+there's no simulated noise floor to check it against. The derived,
+physically-argued `R_wheel_odom` is used in M4's EKF regardless, because it
+describes what real hardware would produce, not what this simulator happens
+to inject.
+
+### The IMU lever-arm prediction needed a geometry correction
+
+For a pure yaw spin (rotation about `base_link`'s Z axis only), only the
+*horizontal* component of a sensor's offset contributes to the
+centripetal/tangential terms — the cross products that produce them kill the
+Z-component of the offset entirely for a Z-axis rotation. The IMU's design
+offset is 0.309m in 3D but only 0.15m horizontally, so early back-of-envelope
+predictions using the full 3D magnitude overstated the expected signal by
+roughly 2×. Confirmed against measured spin-test data: fitting the
+centripetal response recovers a lever arm of 0.1506m — matching the corrected
+0.15m prediction to 0.4%, not the original 0.309m one.
 
 ---
 
@@ -385,8 +429,18 @@ Failure-injection runs, each with a plot of divergence and recovery:
   repeatable command sequence for runs to be comparable.
 - **GPS denial is binary** — full fix or no fix. Real urban-canyon degradation
   is a graduated loss of accuracy and satellite count, not a step function.
-- **In-run IMU bias is not simulated** (set to zero pending M3.5), so the
-  filter is not currently being asked to track a drifting bias.
+- **In-run IMU bias is not simulated** — confirmed by M3.5's Allan-deviation
+  run (no bias-instability floor through τ=90s), not just assumed from the
+  config. The filter is not currently being asked to track a drifting bias.
+- **Wheel odometry has no simulated noise floor.** gz-sim's DiffDrive plugin
+  computes odometry directly from the continuous joint angle — confirmed via
+  the plugin binary and an empirical residual six orders of magnitude below
+  the derived encoder-quantisation prediction. `R_wheel_odom` is used in the
+  EKF anyway, since it represents real hardware, not this simulator.
+- **DiffDrive's commanded-vs-achieved angular velocity ratio (~1.111×) is
+  unexplained.** Repeatable, measured, not yet root-caused. Doesn't block M4
+  (which uses measured, not commanded, quantities) but worth resolving before
+  M6 needs a precise scripted trajectory.
 
 ---
 
@@ -428,7 +482,7 @@ Failure-injection runs, each with a plot of divergence and recovery:
 - [x] **M1** — Workspace scaffold + dependency install
 - [x] **M2** — Robot URDF/xacro + TF tree
 - [x] **M3** — Gazebo sim, sensors, bridge, purpose-built world
-- [ ] **M3.5** — Sensor characterisation (Allan deviation, encoder propagation)
+- [x] **M3.5** — Sensor characterisation (Allan deviation, encoder propagation)
 - [ ] **M4** — Dual EKF + `navsat_transform_node` + observability writeup
 - [ ] **M5** — Nav2 bringup + dynamic obstacle avoidance
 - [ ] **M6** — Evaluation: ATE/RPE + failure injection
