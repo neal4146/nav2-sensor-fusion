@@ -256,6 +256,15 @@ Assistants working on this repo must uphold that thesis. Concretely:
       This milestone is what makes the covariances defensible.
 - [ ] **M4** — Dual-EKF + `navsat_transform_node`. Covariances from M3.5, each
       commented with its derivation. Observability writeup.
+      **Starting M4? Read these three things before writing any YAML:**
+      (1) the covariance table at the end of `docs/ENGINEERING_LOG.md`'s
+      "M3.5" entry — every `R` value M4 needs is there, already derived;
+      (2) that same file's final section, "Cross-milestone: known TF-tree
+      invariants" — it has an *open decision* on `base_link_frame` that must
+      be resolved when M4's EKF YAML is written, with the failure mode
+      spelled out; (3) `docs/learning/M3.5-sensor-characterization.md` §4.6
+      for the three options on evaluating the speed-dependent wheel-odometry
+      `R` — M4 has to pick one and record why.
 - [ ] **M5** — Nav2 bringup + dynamic obstacle avoidance.
 - [ ] **M6** — **Evaluation.** `fusion_bot_eval` package (ament_python): ATE /
       RPE against Gazebo ground truth across the four configurations, plus the
